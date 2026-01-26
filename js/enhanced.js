@@ -10,18 +10,13 @@ class ArrowAnimator {
         this.arrowSize = 20;
         this.arrowColor = "#00ff00";
         this.arrowGlow = true;
-        console.log(`[${EXTENSION_NAME}] ArrowAnimator created`);
+        console.log(`[${EXTENSION_NAME}] ArrowAnimator initialized`);
     }
 
-    updateAndDraw(canvas) {
-        if (!this.enabled || !canvas || !canvas.graph) return;
+    update() {
+        const graph = app.canvas?.graph;
+        if (!graph || !graph.links) return;
 
-        const graph = canvas.graph;
-        const ctx = canvas.ctx;
-        
-        if (!ctx || !graph.links) return;
-
-        // Update arrow positions
         for (const linkId in graph.links) {
             const link = graph.links[linkId];
             if (!link) continue;
@@ -36,8 +31,31 @@ class ArrowAnimator {
             if (arrow.progress > 100) {
                 arrow.progress = 0;
             }
+        }
 
-            // Draw immediately
+        const linkIds = new Set(Object.keys(graph.links));
+        for (const arrowId of this.arrows.keys()) {
+            if (!linkIds.has(arrowId)) {
+                this.arrows.delete(arrowId);
+            }
+        }
+    }
+
+    drawArrows(canvas) {
+        if (!this.enabled || !canvas || !canvas.graph) return;
+
+        const ctx = canvas.ctx;
+        const graph = canvas.graph;
+        
+        if (!ctx || !graph.links) return;
+
+        for (const linkId in graph.links) {
+            const link = graph.links[linkId];
+            if (!link) continue;
+
+            const arrow = this.arrows.get(linkId);
+            if (!arrow) continue;
+
             const originNode = graph.getNodeById(link.origin_id);
             const targetNode = graph.getNodeById(link.target_id);
             
@@ -75,14 +93,6 @@ class ArrowAnimator {
 
             ctx.restore();
         }
-
-        // Clean up
-        const linkIds = new Set(Object.keys(graph.links));
-        for (const arrowId of this.arrows.keys()) {
-            if (!linkIds.has(arrowId)) {
-                this.arrows.delete(arrowId);
-            }
-        }
     }
 }
 
@@ -94,27 +104,18 @@ app.registerExtension({
     async setup() {
         console.log(`[${EXTENSION_NAME}] Starting setup...`);
 
-        // Hook directly into the canvas draw method
-        const originalDraw = LGraphCanvas.prototype.draw;
-        LGraphCanvas.prototype.draw = function(force_canvas, force_bgcanvas) {
-            const result = originalDraw.call(this, force_canvas, force_bgcanvas);
+        // Hook into drawConnections - this is where links are drawn!
+        const originalDrawConnections = LGraphCanvas.prototype.drawConnections;
+        LGraphCanvas.prototype.drawConnections = function(ctx) {
+            // Call original to draw the links
+            const result = originalDrawConnections?.call(this, ctx);
             
-            // Draw our arrows after everything else
-            try {
-                animator.updateAndDraw(this);
-            } catch (error) {
-                console.error(`[${EXTENSION_NAME}] Draw error:`, error);
-            }
+            // Update and draw our arrows
+            animator.update();
+            animator.drawArrows(this);
             
             return result;
         };
-
-        // Force continuous redraw
-        setInterval(() => {
-            if (app.canvas && animator.enabled) {
-                app.canvas.setDirty(true, true);
-            }
-        }, 33); // ~30 FPS
 
         // Settings
         app.ui.settings.addSetting({
