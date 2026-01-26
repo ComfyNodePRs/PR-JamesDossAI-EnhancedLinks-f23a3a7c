@@ -24,7 +24,7 @@ class ArrowAnimator {
             }
 
             const arrow = this.arrows.get(linkId);
-            arrow.progress += this.animationSpeed;
+            arrow.progress += this.animationSpeed * 0.5; // Slower for visibility
             
             if (arrow.progress > 100) {
                 arrow.progress = 0;
@@ -39,9 +39,44 @@ class ArrowAnimator {
         }
     }
 
-    drawArrows(ctx, graph) {
-        if (!this.enabled || !ctx || !graph || !graph.links) return;
+    drawArrow(ctx, originPos, targetPos, progress) {
+        if (!originPos || !targetPos) return;
 
+        const x = originPos[0] + (targetPos[0] - originPos[0]) * progress;
+        const y = originPos[1] + (targetPos[1] - originPos[1]) * progress;
+
+        const dx = targetPos[0] - originPos[0];
+        const dy = targetPos[1] - originPos[1];
+        const angle = Math.atan2(dy, dx);
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+
+        if (this.arrowGlow) {
+            ctx.shadowColor = this.arrowColor;
+            ctx.shadowBlur = 15;
+        }
+
+        ctx.fillStyle = this.arrowColor;
+        ctx.beginPath();
+        ctx.moveTo(this.arrowSize, 0);
+        ctx.lineTo(-this.arrowSize / 2, -this.arrowSize / 2);
+        ctx.lineTo(-this.arrowSize / 2, this.arrowSize / 2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+    }
+
+    render(canvas) {
+        if (!this.enabled || !canvas || !canvas.graph) return;
+
+        const ctx = canvas.ctx;
+        if (!ctx) return;
+
+        const graph = canvas.graph;
+        
         for (const linkId in graph.links) {
             const link = graph.links[linkId];
             if (!link) continue;
@@ -57,40 +92,13 @@ class ArrowAnimator {
             const originPos = originNode.getConnectionPos(false, link.origin_slot);
             const targetPos = targetNode.getConnectionPos(true, link.target_slot);
 
-            if (!originPos || !targetPos) continue;
-
             const progress = arrow.progress / 100;
-            const x = originPos[0] + (targetPos[0] - originPos[0]) * progress;
-            const y = originPos[1] + (targetPos[1] - originPos[1]) * progress;
-
-            const dx = targetPos[0] - originPos[0];
-            const dy = targetPos[1] - originPos[1];
-            const angle = Math.atan2(dy, dx);
-
-            ctx.save();
-            ctx.translate(x, y);
-            ctx.rotate(angle);
-
-            if (this.arrowGlow) {
-                ctx.shadowColor = this.arrowColor;
-                ctx.shadowBlur = 10;
-            }
-
-            ctx.fillStyle = this.arrowColor;
-            ctx.beginPath();
-            ctx.moveTo(this.arrowSize, 0);
-            ctx.lineTo(-this.arrowSize / 2, -this.arrowSize / 2);
-            ctx.lineTo(-this.arrowSize / 2, this.arrowSize / 2);
-            ctx.closePath();
-            ctx.fill();
-
-            ctx.restore();
+            this.drawArrow(ctx, originPos, targetPos, progress);
         }
     }
 }
 
 const animator = new ArrowAnimator();
-let animationLoop = null;
 
 app.registerExtension({
     name: EXTENSION_NAME,
@@ -98,29 +106,35 @@ app.registerExtension({
     async setup() {
         console.log(`[${EXTENSION_NAME}] Starting setup...`);
 
+        // Animation loop
         const animate = () => {
             if (app.canvas && app.canvas.graph) {
                 animator.updateArrows(app.canvas.graph);
-                app.canvas.setDirty(true, false);
+                if (app.canvas.dirty_canvas !== false) {
+                    app.canvas.draw(true, true);
+                }
             }
-            animationLoop = requestAnimationFrame(animate);
+            requestAnimationFrame(animate);
         };
 
-        const originalDrawFrontCanvas = LGraphCanvas.prototype.drawFrontCanvas;
-        LGraphCanvas.prototype.drawFrontCanvas = function(ctx) {
-            // Call original first
-            const result = originalDrawFrontCanvas?.apply(this, arguments);
+        // Hook into after links are drawn
+        const originalDrawLinks = LGraphCanvas.prototype.drawLinks;
+        LGraphCanvas.prototype.drawLinks = function(ctx) {
+            const result = originalDrawLinks?.call(this, ctx);
             
-            // Draw our arrows with proper context check
-            if (ctx && this.graph) {
-                animator.drawArrows(ctx, this.graph);
-            }
+            // Draw arrows after links
+            animator.render(this);
             
             return result;
         };
 
-        animate();
+        // Start animation loop
+        setTimeout(() => {
+            animate();
+            console.log(`[${EXTENSION_NAME}] Animation started`);
+        }, 1000);
 
+        // Settings
         app.ui.settings.addSetting({
             id: "JamesDossAI.EnhancedLinks.enabled",
             name: "🎨 Enable Arrow Animations",
@@ -131,6 +145,7 @@ app.registerExtension({
                 if (!value) {
                     animator.arrows.clear();
                 }
+                console.log(`[${EXTENSION_NAME}] Enabled: ${value}`);
             }
         });
 
@@ -149,7 +164,7 @@ app.registerExtension({
             id: "JamesDossAI.EnhancedLinks.size",
             name: "📏 Arrow Size",
             type: "slider",
-            attrs: { min: 4, max: 30, step: 1 },
+            attrs: { min: 4, max: 50, step: 1 },
             defaultValue: 12,
             onChange: (value) => {
                 animator.arrowSize = value;
