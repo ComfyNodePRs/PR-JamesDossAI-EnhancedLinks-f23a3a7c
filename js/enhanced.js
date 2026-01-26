@@ -1,5 +1,4 @@
 import { app } from "../../scripts/app.js";
-import { api } from "../../scripts/api.js";
 
 const EXTENSION_NAME = "JamesDossAI.EnhancedLinks";
 
@@ -11,33 +10,9 @@ class ArrowAnimator {
         this.arrowSize = 12;
         this.arrowColor = "#00ff00";
         this.arrowGlow = true;
-        this.animationFrame = null;
-        this.isExecuting = false;
     }
 
-    startAnimation() {
-        if (this.animationFrame) return;
-        
-        const animate = () => {
-            if (this.enabled && app.canvas && app.canvas.graph) {
-                this.updateArrows();
-                app.canvas.setDirty(true, false);
-            }
-            this.animationFrame = requestAnimationFrame(animate);
-        };
-        
-        animate();
-    }
-
-    stopAnimation() {
-        if (this.animationFrame) {
-            cancelAnimationFrame(this.animationFrame);
-            this.animationFrame = null;
-        }
-    }
-
-    updateArrows() {
-        const graph = app.canvas.graph;
+    updateArrows(graph) {
         if (!graph || !graph.links) return;
 
         for (const linkId in graph.links) {
@@ -45,10 +20,7 @@ class ArrowAnimator {
             if (!link) continue;
 
             if (!this.arrows.has(linkId)) {
-                this.arrows.set(linkId, {
-                    progress: 0,
-                    active: true
-                });
+                this.arrows.set(linkId, { progress: 0 });
             }
 
             const arrow = this.arrows.get(linkId);
@@ -67,28 +39,23 @@ class ArrowAnimator {
         }
     }
 
-    drawArrows(ctx) {
-        if (!this.enabled || !app.canvas || !app.canvas.graph) return;
+    drawArrows(ctx, graph) {
+        if (!this.enabled || !ctx || !graph || !graph.links) return;
 
-        const graph = app.canvas.graph;
-        
         for (const linkId in graph.links) {
             const link = graph.links[linkId];
             if (!link) continue;
 
             const arrow = this.arrows.get(linkId);
-            if (!arrow || !arrow.active) continue;
+            if (!arrow) continue;
 
             const originNode = graph.getNodeById(link.origin_id);
             const targetNode = graph.getNodeById(link.target_id);
             
             if (!originNode || !targetNode) continue;
 
-            const originSlot = link.origin_slot;
-            const targetSlot = link.target_slot;
-
-            const originPos = originNode.getConnectionPos(false, originSlot);
-            const targetPos = targetNode.getConnectionPos(true, targetSlot);
+            const originPos = originNode.getConnectionPos(false, link.origin_slot);
+            const targetPos = targetNode.getConnectionPos(true, link.target_slot);
 
             if (!originPos || !targetPos) continue;
 
@@ -120,63 +87,40 @@ class ArrowAnimator {
             ctx.restore();
         }
     }
-
-    setSpeed(speed) {
-        this.animationSpeed = Math.max(0.1, Math.min(10, speed));
-    }
-
-    setArrowSize(size) {
-        this.arrowSize = Math.max(4, Math.min(30, size));
-    }
-
-    setArrowColor(color) {
-        this.arrowColor = color;
-    }
-
-    toggle() {
-        this.enabled = !this.enabled;
-        if (!this.enabled) {
-            this.arrows.clear();
-        }
-        return this.enabled;
-    }
 }
 
 const animator = new ArrowAnimator();
+let animationLoop = null;
 
 app.registerExtension({
     name: EXTENSION_NAME,
     
     async setup() {
-        console.log(`[${EXTENSION_NAME}] Loading...`);
+        console.log(`[${EXTENSION_NAME}] Starting setup...`);
+
+        const animate = () => {
+            if (app.canvas && app.canvas.graph) {
+                animator.updateArrows(app.canvas.graph);
+                app.canvas.setDirty(true, false);
+            }
+            animationLoop = requestAnimationFrame(animate);
+        };
 
         const originalDrawFrontCanvas = LGraphCanvas.prototype.drawFrontCanvas;
         LGraphCanvas.prototype.drawFrontCanvas = function(ctx) {
+            // Call original first
             const result = originalDrawFrontCanvas?.apply(this, arguments);
-            animator.drawArrows(ctx);
+            
+            // Draw our arrows with proper context check
+            if (ctx && this.graph) {
+                animator.drawArrows(ctx, this.graph);
+            }
+            
             return result;
         };
 
-        animator.startAnimation();
+        animate();
 
-        this.addSettings();
-
-        api.addEventListener("execution_start", () => {
-            animator.isExecuting = true;
-        });
-
-        api.addEventListener("execution_complete", () => {
-            animator.isExecuting = false;
-        });
-
-        api.addEventListener("execution_error", () => {
-            animator.isExecuting = false;
-        });
-
-        console.log(`[${EXTENSION_NAME}] Loaded successfully!`);
-    },
-
-    addSettings() {
         app.ui.settings.addSetting({
             id: "JamesDossAI.EnhancedLinks.enabled",
             name: "🎨 Enable Arrow Animations",
@@ -194,14 +138,10 @@ app.registerExtension({
             id: "JamesDossAI.EnhancedLinks.speed",
             name: "⚡ Arrow Speed",
             type: "slider",
-            attrs: {
-                min: 0.1,
-                max: 10,
-                step: 0.1
-            },
+            attrs: { min: 0.1, max: 10, step: 0.1 },
             defaultValue: 2.0,
             onChange: (value) => {
-                animator.setSpeed(value);
+                animator.animationSpeed = value;
             }
         });
 
@@ -209,14 +149,10 @@ app.registerExtension({
             id: "JamesDossAI.EnhancedLinks.size",
             name: "📏 Arrow Size",
             type: "slider",
-            attrs: {
-                min: 4,
-                max: 30,
-                step: 1
-            },
+            attrs: { min: 4, max: 30, step: 1 },
             defaultValue: 12,
             onChange: (value) => {
-                animator.setArrowSize(value);
+                animator.arrowSize = value;
             }
         });
 
@@ -226,7 +162,7 @@ app.registerExtension({
             type: "text",
             defaultValue: "#00ff00",
             onChange: (value) => {
-                animator.setArrowColor(value);
+                animator.arrowColor = value;
             }
         });
 
@@ -239,5 +175,7 @@ app.registerExtension({
                 animator.arrowGlow = value;
             }
         });
+
+        console.log(`[${EXTENSION_NAME}] Setup complete!`);
     }
 });
