@@ -33,6 +33,7 @@ class ArrowAnimator {
             }
         }
 
+        // Clean up deleted links
         const linkIds = new Set(Object.keys(graph.links));
         for (const arrowId of this.arrows.keys()) {
             if (!linkIds.has(arrowId)) {
@@ -104,73 +105,144 @@ app.registerExtension({
     async setup() {
         console.log(`[${EXTENSION_NAME}] Starting setup...`);
 
-        // Hook into drawConnections - this is where links are drawn!
+        // Hook into drawConnections (legacy pipeline - works with Nodes 2.0 OFF)
         const originalDrawConnections = LGraphCanvas.prototype.drawConnections;
         LGraphCanvas.prototype.drawConnections = function(ctx) {
-            // Call original to draw the links
             const result = originalDrawConnections?.call(this, ctx);
-            
-            // Update and draw our arrows
             animator.update();
             animator.drawArrows(this);
-            
             return result;
         };
 
-        // Settings
-        app.ui.settings.addSetting({
-            id: "JamesDossAI.EnhancedLinks.enabled",
-            name: "🎨 Enable Arrow Animations",
-            type: "boolean",
-            defaultValue: true,
-            onChange: (value) => {
-                animator.enabled = value;
-                console.log(`[${EXTENSION_NAME}] Enabled: ${value}`);
-            }
-        });
-
-        app.ui.settings.addSetting({
-            id: "JamesDossAI.EnhancedLinks.speed",
-            name: "⚡ Arrow Speed",
-            type: "slider",
-            attrs: { min: 0.1, max: 10, step: 0.1 },
-            defaultValue: 1.0,
-            onChange: (value) => {
-                animator.animationSpeed = value;
-            }
-        });
-
-        app.ui.settings.addSetting({
-            id: "JamesDossAI.EnhancedLinks.size",
-            name: "📏 Arrow Size",
-            type: "slider",
-            attrs: { min: 4, max: 50, step: 1 },
-            defaultValue: 20,
-            onChange: (value) => {
-                animator.arrowSize = value;
-            }
-        });
-
-        app.ui.settings.addSetting({
-            id: "JamesDossAI.EnhancedLinks.color",
-            name: "🎨 Arrow Color",
-            type: "text",
-            defaultValue: "#00ff00",
-            onChange: (value) => {
-                animator.arrowColor = value;
-            }
-        });
-
-        app.ui.settings.addSetting({
-            id: "JamesDossAI.EnhancedLinks.glow",
-            name: "✨ Arrow Glow Effect",
-            type: "boolean",
-            defaultValue: true,
-            onChange: (value) => {
-                animator.arrowGlow = value;
-            }
-        });
-
         console.log(`[${EXTENSION_NAME}] Setup complete!`);
+    },
+
+    // MODERN HOOK: Canvas context menu (replaces deprecated getCanvasMenuOptions)
+    getCanvasMenuItems(canvas) {
+        return [
+            {
+                content: animator.enabled ? "✅ Disable Arrow Animations" : "⬜ Enable Arrow Animations",
+                callback: () => {
+                    animator.enabled = !animator.enabled;
+                    if (!animator.enabled) {
+                        animator.arrows.clear();
+                    }
+                    console.log(`[${EXTENSION_NAME}] Enabled: ${animator.enabled}`);
+                }
+            },
+            null, // Separator
+            {
+                content: "⚙️ Arrow Settings",
+                has_submenu: true,
+                submenu: {
+                    options: [
+                        {
+                            content: "Speed: Slow (0.5)",
+                            callback: () => { animator.animationSpeed = 0.5; }
+                        },
+                        {
+                            content: "Speed: Normal (1.0)",
+                            callback: () => { animator.animationSpeed = 1.0; }
+                        },
+                        {
+                            content: "Speed: Fast (2.0)",
+                            callback: () => { animator.animationSpeed = 2.0; }
+                        },
+                        {
+                            content: "Speed: Very Fast (5.0)",
+                            callback: () => { animator.animationSpeed = 5.0; }
+                        },
+                        null,
+                        {
+                            content: "Size: Small (10px)",
+                            callback: () => { animator.arrowSize = 10; }
+                        },
+                        {
+                            content: "Size: Medium (20px)",
+                            callback: () => { animator.arrowSize = 20; }
+                        },
+                        {
+                            content: "Size: Large (30px)",
+                            callback: () => { animator.arrowSize = 30; }
+                        },
+                        null,
+                        {
+                            content: "Color: Green",
+                            callback: () => { animator.arrowColor = "#00ff00"; }
+                        },
+                        {
+                            content: "Color: Red",
+                            callback: () => { animator.arrowColor = "#ff0000"; }
+                        },
+                        {
+                            content: "Color: Blue",
+                            callback: () => { animator.arrowColor = "#0099ff"; }
+                        },
+                        {
+                            content: "Color: Purple",
+                            callback: () => { animator.arrowColor = "#9933ff"; }
+                        },
+                        null,
+                        {
+                            content: animator.arrowGlow ? "✅ Glow Effect" : "⬜ Glow Effect",
+                            callback: () => { animator.arrowGlow = !animator.arrowGlow; }
+                        }
+                    ]
+                }
+            }
+        ];
+    },
+
+    // Settings panel (still useful for persistent settings)
+    async beforeRegisterNodeDef(nodeType, nodeData, app) {
+        // This is called for each node type, we only need to register settings once
+        if (!this.settingsRegistered) {
+            this.settingsRegistered = true;
+
+            app.ui.settings.addSetting({
+                id: "JamesDossAI.EnhancedLinks.enabled",
+                name: "🎨 Enable Arrow Animations",
+                type: "boolean",
+                defaultValue: true,
+                onChange: (value) => {
+                    animator.enabled = value;
+                    if (!value) animator.arrows.clear();
+                }
+            });
+
+            app.ui.settings.addSetting({
+                id: "JamesDossAI.EnhancedLinks.speed",
+                name: "⚡ Arrow Speed",
+                type: "slider",
+                attrs: { min: 0.1, max: 10, step: 0.1 },
+                defaultValue: 1.0,
+                onChange: (value) => { animator.animationSpeed = value; }
+            });
+
+            app.ui.settings.addSetting({
+                id: "JamesDossAI.EnhancedLinks.size",
+                name: "📏 Arrow Size",
+                type: "slider",
+                attrs: { min: 4, max: 50, step: 1 },
+                defaultValue: 20,
+                onChange: (value) => { animator.arrowSize = value; }
+            });
+
+            app.ui.settings.addSetting({
+                id: "JamesDossAI.EnhancedLinks.color",
+                name: "🎨 Arrow Color",
+                type: "text",
+                defaultValue: "#00ff00",
+                onChange: (value) => { animator.arrowColor = value; }
+            });
+
+            app.ui.settings.addSetting({
+                id: "JamesDossAI.EnhancedLinks.glow",
+                name: "✨ Arrow Glow Effect",
+                type: "boolean",
+                defaultValue: true,
+                onChange: (value) => { animator.arrowGlow = value; }
+            });
+        }
     }
 });
